@@ -5,6 +5,7 @@
 #pragma once
 
 #include <chrono>
+#include <filesystem>
 #include <functional>
 #include <future>
 #include <map>
@@ -31,6 +32,7 @@
 #include "C2Utils.h"
 #include "utils/file/AssetManager.h"
 #include "RequestShutdown.h"
+#include "utils/MinifiStateFile.h"
 
 namespace org::apache::nifi::minifi::c2 {
 
@@ -51,7 +53,8 @@ class C2Agent : public state::UpdateController {
           std::weak_ptr<state::response::NodeReporter> node_reporter,
           std::shared_ptr<utils::file::FileSystem> filesystem,
           minifi::RequestShutdownCallback request_shutdown,
-          utils::file::AssetManager* asset_manager);
+          utils::file::AssetManager* asset_manager,
+          std::filesystem::path minifi_state_path);
 
   void initialize(core::controller::ControllerServiceProvider *controller, state::Pausable *pause_handler, state::StateMonitor* update_sink);
   void start() override;
@@ -155,6 +158,9 @@ class C2Agent : public state::UpdateController {
   std::optional<std::string> resolveUrl(const std::string& url) const;
   static std::optional<std::string> getFlowIdFromConfigUpdate(const C2ContentResponse &resp);
 
+  void restoreC2DisconnectedSince();
+  void updateC2ConnectionState(bool heartbeat_succeeded);
+
  protected:
   std::timed_mutex metrics_mutex_;
   std::map<std::string, std::shared_ptr<state::response::ResponseNode>> metrics_map_;
@@ -230,7 +236,9 @@ class C2Agent : public state::UpdateController {
 
   utils::file::AssetManager* asset_manager_;
   std::optional<std::chrono::milliseconds> c2_connection_timeout_;
-  std::chrono::steady_clock::time_point last_successful_heartbeat_{};
+  utils::MinifiStateFile minifi_state_;
+  std::chrono::steady_clock::time_point c2_disconnected_since_{};
+  bool c2_connected_{false};
 };
 
 }  // namespace org::apache::nifi::minifi::c2

@@ -2,16 +2,20 @@
 // SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
 // SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 #include <atomic>
+#include <optional>
 #include <string>
 
 #include "c2/C2Agent.h"
 #include "c2/C2ExitCodes.h"
+#include "Defaults.h"
 #include "integration/HTTPIntegrationBase.h"
 #include "integration/ServerAwareHandler.h"
 #include "properties/Configuration.h"
 #include "unit/Catch.h"
 #include "unit/TestBase.h"
 #include "unit/TestUtils.h"
+#include "utils/Environment.h"
+#include "utils/MinifiStateFile.h"
 
 using namespace std::literals::chrono_literals;
 
@@ -42,7 +46,12 @@ class VerifyC2ConnectionTimeout : public VerifyC2Base {
       handler_(handler) {
   }
 
+  ~VerifyC2ConnectionTimeout() override {
+    minifi::utils::Environment::unsetEnvironmentVariable(std::string{MINIFI_HOME_ENV_KEY}.c_str());
+  }
+
   void testSetup() override {
+    minifi::utils::Environment::setEnvironmentVariable(std::string{MINIFI_HOME_ENV_KEY}.c_str(), minifi_home_.string().c_str());
     LogTestController::getInstance().setDebug<minifi::c2::C2Agent>();
     VerifyC2Base::testSetup();
   }
@@ -58,15 +67,23 @@ class VerifyC2ConnectionTimeout : public VerifyC2Base {
     std::this_thread::sleep_for(3s);
     REQUIRE(handler_.heartbeat_count_ > 0);
     REQUIRE(shutdown_requested_count_ == 0);
+    CHECK_FALSE(getC2DisconnectedSince());
 
     handler_.fail_ = true;
     REQUIRE(utils::verifyEventHappenedInPollTime(5s, [&] { return shutdown_requested_count_ > 0; }));
     CHECK(shutdown_requested_count_ == 1);
     CHECK(last_shutdown_exit_code_ == minifi::c2::C2_CONNECTION_TIMEOUT_EXIT_CODE);
     CHECK(utils::verifyLogLinePresenceInPollTime(1s, "C2 connection timeout exceeded, shutting down..."));
+    CHECK(getC2DisconnectedSince());
   }
 
  private:
+  [[nodiscard]] std::optional<std::string> getC2DisconnectedSince() const {
+    return minifi::utils::MinifiStateFile{minifi_home_ / minifi::utils::MinifiStateFile::DefaultFileName}.get("c2DisconnectedSince");
+  }
+
+  TestController test_controller_;
+  std::filesystem::path minifi_home_ = test_controller_.createTempDirectory();
   FailingHeartbeatHandler& handler_;
 };
 

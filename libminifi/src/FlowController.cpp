@@ -21,6 +21,7 @@
 #include "utils/file/PathUtils.h"
 #include "utils/file/FileSystem.h"
 #include "utils/file/FileUtils.h"
+#include "utils/Locations.h"
 #include "http/BaseHTTPClient.h"
 #include "io/FileStream.h"
 #include "core/ClassLoader.h"
@@ -66,7 +67,8 @@ FlowController::FlowController(std::shared_ptr<provenance::ProvenanceRepository>
     if (auto publisher = metrics_publisher_store_->getMetricsPublisher(c2::C2_METRICS_PUBLISHER).lock()) {
       c2_metrics_publisher = std::dynamic_pointer_cast<c2::C2MetricsPublisher>(publisher);
     }
-    c2_agent_ = std::make_unique<c2::C2Agent>(configuration_, c2_metrics_publisher, std::move(filesystem), std::move(request_shutdown), asset_manager);
+    c2_agent_ = std::make_unique<c2::C2Agent>(configuration_, c2_metrics_publisher, std::move(filesystem), std::move(request_shutdown), asset_manager,
+        utils::getMinifiDir() / utils::MinifiStateFile::DefaultFileName);
   }
 
   if (c2::isControllerSocketEnabled(configuration_)) {
