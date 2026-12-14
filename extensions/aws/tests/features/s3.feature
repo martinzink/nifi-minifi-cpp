@@ -349,3 +349,22 @@ Feature: Sending data from MiNiFi-C++ to an AWS server
     And the object on the s3 server is present and matches the original hash
     And the Minifi logs contain the following message: "passes the multipart threshold, uploading it in multiple parts" in less than 10 seconds
     And no errors were generated on the http-proxy regarding "s3-server-${scenario_id}:9090"
+
+  Scenario: ListS3 keeps listing after the credentials of the default credential chain are rotated
+    Given the seaweedfs s3 server starts up with the "alice" user
+    And the object "first.txt" with the content "first" is uploaded to the seaweedfs s3 server
+    And a ListS3 processor set up to communicate with the seaweedfs s3 server using the default credential chain of the "alice" user
+    And a FetchS3Object processor set up to communicate with the seaweedfs s3 server using the default credential chain of the "alice" user
+    And a PutFile processor with the "Directory" property set to "/tmp/output"
+    And the "success" relationship of the ListS3 processor is connected to the FetchS3Object
+    And the "success" relationship of the FetchS3Object processor is connected to the PutFile
+    And FetchS3Object's failure relationship is auto-terminated
+    And PutFile's success relationship is auto-terminated
+    And PutFile's failure relationship is auto-terminated
+
+    When the MiNiFi instance starts up
+    Then at least one file with the content "first" is placed in the "/tmp/output" directory in less than 30 seconds
+
+    When the default chain AWS credentials are rotated from the "alice" user to the "bob" user
+    And the object "second.txt" with the content "second" is uploaded to the seaweedfs s3 server
+    Then at least one file with the content "second" is placed in the "/tmp/output" directory in less than 30 seconds

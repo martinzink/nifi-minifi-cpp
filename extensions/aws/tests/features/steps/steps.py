@@ -10,7 +10,9 @@ import humanfriendly
 from behave import step, then
 from containers.kinesis_server_container import KinesisServerContainer
 from containers.s3_server_container import S3ServerContainer
+from containers.seaweedfs_s3_server_container import SeaweedfsS3ServerContainer
 from minifi_behave.containers.directory import Directory
+from minifi_behave.containers.file import File
 from minifi_behave.core.helpers import log_due_to_failure, wait_for_condition
 from minifi_behave.core.minifi_test_context import MinifiTestContext
 from minifi_behave.minifi.processor import Processor
@@ -105,3 +107,75 @@ def verify_kinesis_record_data(context, record_data):
     assert context.containers["kinesis-server"].check_kinesis_server_record_data(record_data) or log_due_to_failure(
         context
     )
+
+
+TEST_AWS_USERS = {
+    "alice": ("AKALICEEXAMPLE", "alice_secret"),
+    "bob": ("AKBOBEXAMPLE", "bob_secret"),
+}
+ROTATED_AWS_KEYS_PATH = "/tmp/rotated_aws_keys"
+
+# Reports an expiration within the SDK's 5 minute refresh window, so it is invoked again for every credential lookup
+CREDENTIAL_PROCESS_SCRIPT = f"""#!/bin/sh
+if [ -f {ROTATED_AWS_KEYS_PATH} ]; then . {ROTATED_AWS_KEYS_PATH}; fi
+EXPIRATION=$(date -u -d "@$(( $(date +%s) + 120 ))" +%Y-%m-%dT%H:%M:%SZ)
+printf '{{"Version": 1, "AccessKeyId": "%s", "SecretAccessKey": "%s", "Expiration": "%s"}}' "$TEST_AWS_ACCESS_KEY" "$TEST_AWS_SECRET_KEY" "$EXPIRATION"
+"""
+
+
+@step('the seaweedfs s3 server starts up with the "{user}" user')
+def start_seaweedfs_s3_server(context: MinifiTestContext, user: str):
+    seaweedfs = SeaweedfsS3ServerContainer(context)
+    context.containers["seaweedfs-s3-server"] = seaweedfs
+    assert seaweedfs.deploy(context)
+    assert seaweedfs.add_user(user, *TEST_AWS_USERS[user])
+
+
+@step('the object "{key}" with the content "{content}" is uploaded to the seaweedfs s3 server')
+def upload_object_to_seaweedfs(context: MinifiTestContext, key: str, content: str):
+    assert context.containers["seaweedfs-s3-server"].put_object(key, content)
+
+
+@step(
+    'a {processor_name} processor set up to communicate with the seaweedfs s3 server using the default credential chain of the "{user}" user'
+)
+def setup_s3_processor_with_default_credential_chain(context: MinifiTestContext, processor_name: str, user: str):
+    processor = Processor(processor_name, processor_name)
+    processor.add_property("Bucket", SeaweedfsS3ServerContainer.BUCKET)
+    processor.add_property("Use Default Credentials", "true")
+    processor.add_property(
+        "Endpoint Override URL", f"http://seaweedfs-s3-server-{context.scenario_id}:{SeaweedfsS3ServerContainer.PORT}"
+    )
+    minifi = context.get_or_create_default_minifi_container()
+    minifi.flow_definition.add_processor(processor)
+
+    if getattr(context, "default_chain_credentials_user", None) == user:
+        return
+    context.default_chain_credentials_user = user
+    access_key, secret_key = TEST_AWS_USERS[user]
+    minifi.files.append(File("/tmp/aws/credential_process.sh", CREDENTIAL_PROCESS_SCRIPT, permissions=0o755))
+    minifi.files.append(File("/tmp/aws/config", "[default]\ncredential_process = /tmp/aws/credential_process.sh\n"))
+    minifi.environment += [
+        "AWS_CONFIG_FILE=/tmp/aws/config",
+        "AWS_SHARED_CREDENTIALS_FILE=/tmp/aws/credentials",
+        "AWS_EC2_METADATA_DISABLED=true",
+        f"TEST_AWS_ACCESS_KEY={access_key}",
+        f"TEST_AWS_SECRET_KEY={secret_key}",
+    ]
+
+
+@step('the default chain AWS credentials are rotated from the "{old_user}" user to the "{new_user}" user')
+def rotate_default_chain_credentials(context: MinifiTestContext, old_user: str, new_user: str):
+    seaweedfs = context.containers["seaweedfs-s3-server"]
+    access_key, secret_key = TEST_AWS_USERS[new_user]
+    assert seaweedfs.add_user(new_user, access_key, secret_key)
+    keys = f"TEST_AWS_ACCESS_KEY={access_key}\nTEST_AWS_SECRET_KEY={secret_key}\n"
+    code, output = context.get_or_create_default_minifi_container().exec_run(
+        [
+            "sh",
+            "-c",
+            f"printf '{keys}' > {ROTATED_AWS_KEYS_PATH}.tmp && mv {ROTATED_AWS_KEYS_PATH}.tmp {ROTATED_AWS_KEYS_PATH}",
+        ]
+    )
+    assert code == 0, output
+    assert seaweedfs.delete_user(old_user)

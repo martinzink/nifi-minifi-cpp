@@ -3,6 +3,7 @@
 # SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 from containers.s3_server_container import S3ServerContainer
+from containers.seaweedfs_s3_server_container import SeaweedfsS3ServerContainer
 from minifi_behave.core.hooks import common_after_scenario, common_before_scenario
 
 import docker
@@ -14,6 +15,7 @@ import docker
 def before_feature(context, feature):
     if feature.filename.endswith("s3.feature"):
         docker.from_env().images.pull(S3ServerContainer.IMAGE)
+        docker.from_env().images.pull(SeaweedfsS3ServerContainer.IMAGE)
 
 
 def before_scenario(context, scenario):
