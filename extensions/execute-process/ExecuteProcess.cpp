@@ -146,7 +146,7 @@ void ExecuteProcess::readOutput(core::ProcessSession& session) const {
       // we reach the max buffer size
       logger_->log_debug("Execute Command Max Respond {}", buffer.size());
       if (!writeToFlowFile(session, flow_file, buffer)) {
-        continue;
+        return;
       }
       // Rewind
       read_to_buffer = 0;
