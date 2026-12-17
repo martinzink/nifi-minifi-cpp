@@ -420,7 +420,7 @@ bool TailFile::getStateFromStateManager(core::StateManager& state_manager, std::
         continue;
       }
     }
-    for (const auto& s : tail_states_) {
+    for (const auto& s : new_tail_states) {
       logger_->log_debug("TailState {}: {}, {}, {}, {}",
                          s.first.string(), s.second.path_, s.second.file_name_, s.second.position_, s.second.checksum_);
     }
